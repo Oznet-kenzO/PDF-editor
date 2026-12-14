@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PDF かんたん編集</title>
+  <meta name="description" content="ブラウザだけで動く PDF 編集アプリ。ページの切り出し・並べ替え・回転・結合、手書き、文字入力ができます。ファイルは端末の外に送信されません。">
+  <meta name="theme-color" content="#1d2bd8">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="PDF編集">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
+</head>
+<body>
+  <header id="top">
+    <h1>PDF かんたん編集</h1>
+    <div class="grp">
+      <button id="bUndo" title="元に戻す (Ctrl+Z)" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span>戻す</span></button>
+      <button id="bRedo" title="やり直し (Ctrl+Y)" disabled><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg><span>やり直し</span></button>
+    </div>
+    <div class="grp">
+      <button id="bOpen" class="ghost"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>PDFを追加</span></button>
+      <button id="bSave" class="primary" disabled><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 17v3h16v-3"/></svg><span>保存</span></button>
+    </div>
+  </header>
+
+  <!-- 一覧（ページ操作）画面 -->
+  <section id="gridView">
+    <div id="gridBar" class="bar">
+      <div class="grp">
+        <button id="bSelAll">すべて選択</button>
+        <button id="bSelNone">選択解除</button>
+        <span id="selInfo" class="info"></span>
+      </div>
+      <div class="grp sel-only">
+        <button id="bRotL" title="左に回転"><svg viewBox="0 0 24 24"><path d="M3 4v6h6"/><path d="M3.5 10A9 9 0 1 1 6 18.5"/></svg><span>左回転</span></button>
+        <button id="bRotR" title="右に回転"><svg viewBox="0 0 24 24"><path d="M21 4v6h-6"/><path d="M20.5 10A9 9 0 1 0 18 18.5"/></svg><span>右回転</span></button>
+        <button id="bMoveL" title="前へ移動"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg><span>前へ</span></button>
+        <button id="bMoveR" title="後ろへ移動"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg><span>後ろへ</span></button>
+        <button id="bDup" title="複製"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></svg><span>複製</span></button>
+        <button id="bDel" class="danger" title="削除"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><span>削除</span></button>
+        <button id="bExtract" class="accent" title="選んだページだけを新しいPDFとして保存"><svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M9 15l3 3 3-3M12 11v7"/></svg><span>選んだページを保存</span></button>
+      </div>
+      <div class="grp">
+        <button id="bInsert" title="選んだページの後ろ（未選択なら最後）に別のPDFを差し込む"><svg viewBox="0 0 24 24"><path d="M4 4h6v16H4zM14 12h7M17.5 8.5 21 12l-3.5 3.5"/></svg><span>PDFを差し込む</span></button>
+        <button id="bBlank" title="白紙ページを追加"><svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 12v6M9 15h6"/></svg><span>白紙</span></button>
+        <button id="bEdit" class="accent" title="手書き・文字入力"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg><span>書き込む</span></button>
+        <button id="bClear" class="ghost" title="すべて閉じる">すべて閉じる</button>
+      </div>
+    </div>
+    <div id="empty">
+      <div class="drop">
+        <svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 18v-6m-3 3 3-3 3 3"/></svg>
+        <h2>PDF を開いて編集をはじめましょう</h2>
+        <p>ここに PDF をドラッグするか、下のボタンから選んでください。<br>複数選ぶと順番に結合されます。</p>
+        <button id="bOpenBig" class="primary big">PDFを開く</button>
+        <button id="bBlankBig" class="big">白紙から始める</button>
+        <ul class="feat">
+          <li>ページの切り出し・並べ替え・回転・削除</li>
+          <li>別の PDF の差し込み・結合</li>
+          <li>Apple Pencil やマウスで手書き、キーボードで文字入力</li>
+          <li>ファイルはこの端末の中だけで処理され、外部に送信されません</li>
+        </ul>
+      </div>
+    </div>
+    <p id="hint" class="hint">ページをタップで選択、ドラッグで並べ替え（iPad は長押ししてからドラッグ）。ダブルタップで書き込み画面を開きます。</p>
+    <div id="grid"></div>
+  </section>
+
+  <!-- 書き込み画面 -->
+  <section id="editView" hidden>
+    <div class="bar" id="editBar">
+      <div class="grp">
+        <button id="bBack" class="ghost"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg><span>一覧へ</span></button>
+      </div>
+      <div class="grp tools" id="tools">
+        <button data-tool="hand" title="移動（スクロール）"><svg viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12m0-7.5a1.5 1.5 0 0 1 3 0V12m0-6a1.5 1.5 0 0 1 3 0V13m0-3.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-2a6 6 0 0 1-5-2.7L3.6 14a1.5 1.5 0 0 1 2.5-1.7L8 15"/></svg><span>移動</span></button>
+        <button data-tool="select" title="選択（書き込みを動かす・消す）"><svg viewBox="0 0 24 24"><path d="m4 4 7 17 2.5-7.5L21 11z"/></svg><span>選択</span></button>
+        <button data-tool="pen" title="ペン"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><span>ペン</span></button>
+        <button data-tool="marker" title="マーカー"><svg viewBox="0 0 24 24"><path d="m9 11-5 5v4h4l5-5M9 11l6-6 4 4-6 6M9 11l4 4"/></svg><span>マーカー</span></button>
+        <button data-tool="eraser" title="消しゴム"><svg viewBox="0 0 24 24"><path d="m7 21-4-4L14 6l6 6-9 9zM9 21h12M9 11l6 6"/></svg><span>消しゴム</span></button>
+        <button data-tool="text" title="文字"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg><span>文字</span></button>
+      </div>
+      <div class="grp" id="props">
+        <div id="colors" class="colors"></div>
+        <label class="slider" id="widthBox" title="太さ">太さ<input id="width" type="range" min="0.5" max="12" step="0.5" value="2"></label>
+        <label class="slider" id="sizeBox" title="文字の大きさ">大きさ<select id="fsize"></select></label>
+        <button id="bDelAnn" class="danger" hidden>消す</button>
+        <label class="toggle" title="オフにすると、指はスクロール・ペンだけで書き込みます"><input type="checkbox" id="finger"><span>指で書く</span></label>
+      </div>
+      <div class="grp">
+        <button id="bZoomOut" title="縮小">−</button>
+        <button id="bZoomFit" title="幅に合わせる" class="info" style="min-width:4.5em">100%</button>
+        <button id="bZoomIn" title="拡大">＋</button>
+        <button id="bPrev" title="前のページ"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
+        <span id="pageNo" class="info"></span>
+        <button id="bNext" title="次のページ"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+      </div>
+    </div>
+    <div id="stage"><div id="sheet"><div id="wrap"><canvas id="pcanvas"></canvas><svg id="overlay"></svg></div></div></div>
+  </section>
+
+  <div id="modal" hidden><div class="box" id="modalBox"></div></div>
+  <div id="toast" hidden></div>
+  <input type="file" id="file" accept="application/pdf,.pdf" multiple hidden>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

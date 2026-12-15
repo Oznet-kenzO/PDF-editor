@@ -3,7 +3,7 @@
 ブラウザだけで動く PDF 編集アプリです。iPad（Safari）と Windows（Edge / Chrome）で使えます。
 PDF はすべて端末の中で処理され、外部のサーバーには送信されません。
 
-**アプリの URL:** https://oznet-kenzo.github.io/pdf-editor/
+**アプリの URL:** https://oznet-kenzo.github.io/PDF-editor/
 
 ## できること
 

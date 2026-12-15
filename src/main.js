@@ -1,6 +1,7 @@
 import './style.css';
 import Sortable from 'sortablejs';
 import * as E from './engine.js';
+import * as ST from './stamps.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -455,6 +456,7 @@ function saveDialog(items, suffix) {
   b.querySelector('#mOk').onclick = go;
   inp.addEventListener('keydown', (e) => e.key === 'Enter' && !e.isComposing && go());
   setTimeout(() => {
+    if (!inp.isConnected) return;
     inp.focus();
     inp.setSelectionRange(0, inp.value.length);
   }, 50);
@@ -475,14 +477,30 @@ const COLORS = {
   pen: ['#14110f', '#e02424', '#1d4ed8', '#15803d'],
   marker: ['#facc15', '#4ade80', '#f472b6', '#38bdf8'],
   text: ['#14110f', '#e02424', '#1d4ed8', '#15803d'],
+  stamp: ['#e02424', '#14110f', '#1d4ed8', '#15803d'],
 };
+const SSIZES = [5, 6, 8, 10, 12, 14, 16, 20, 24, 30, 40, 50, 60, 80];
 const SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64];
 const ed = {
   cur: 0, tool: 'pen', zoom: 1, s: 1, selId: null, finger: !isIOS, fingerTouched: false,
   pen: { color: COLORS.pen[0], width: 1.5 },
   marker: { color: COLORS.marker[0], width: 12 },
   text: { color: COLORS.text[0], size: 12 },
+  stamp: { color: COLORS.stamp[0], size: 12, bsize: 12, sid: 'f_sado' },
+  crop: false,
 };
+try {
+  const sv = JSON.parse(localStorage.getItem('pdfedit.stampPref') || 'null');
+  if (sv && ST.stampName(sv.sid)) Object.assign(ed.stamp, sv);
+} catch {}
+function saveStampPref() {
+  try { localStorage.setItem('pdfedit.stampPref', JSON.stringify(ed.stamp)); } catch {}
+}
+function fillSSize(v) {
+  const list = [...new Set([...SSIZES, v])].sort((a, b) => a - b);
+  $('ssize').innerHTML = list.map((x) => `<option value="${x}">${x}</option>`).join('');
+  $('ssize').value = v;
+}
 $('fsize').innerHTML = SIZES.map((s) => `<option value="${s}">${s}</option>`).join('');
 $('finger').checked = ed.finger;
 $('finger').onchange = () => {
@@ -505,6 +523,8 @@ function openEditor(i) {
 }
 function showGrid() {
   commitText();
+  closeStampPanel();
+  if (ed.crop) endCrop();
   view = 'grid';
   $('editView').hidden = true;
   $('gridView').hidden = false;
@@ -520,8 +540,11 @@ function setTool(t) {
   if (t !== 'select') ed.selId = null;
   document.querySelectorAll('#tools button').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
   $('stage').dataset.tool = t;
+  if (ed.crop) endCrop();
+  if (t !== 'stamp') closeStampPanel();
   updProps();
   drawOverlay();
+  if (t === 'stamp' && !panelShown && view === 'edit') openStampPanel();
 }
 document.querySelectorAll('#tools button').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
 
@@ -533,10 +556,12 @@ function selAnn() {
 function updProps() {
   const t = ed.tool;
   const sa = selAnn();
-  const kind = editing ? 'text' : t === 'select' ? (sa ? (sa.type === 'text' ? 'text' : sa.opacity < 1 ? 'marker' : 'pen') : null) : t === 'eraser' || t === 'hand' ? null : t;
+  const kind = editing ? 'text' : t === 'select' ? (sa ? (sa.type === 'text' ? 'text' : sa.type === 'stamp' ? 'stamp' : sa.opacity < 1 ? 'marker' : 'pen') : null) : t === 'eraser' || t === 'hand' ? null : t;
   const conf = kind && ed[kind];
   const curColor = editing ? editing.ann.color : sa ? sa.color : conf && conf.color;
-  $('colors').style.display = kind ? '' : 'none';
+  const sid = kind === 'stamp' ? (sa ? sa.sid : ed.stamp.sid) : null;
+  const fixedColor = sid && ST.stampImage(sid)?.fixedColor;
+  $('colors').style.display = kind && !fixedColor ? '' : 'none';
   if (kind) {
     $('colors').innerHTML = COLORS[kind].map((c) => `<button data-c="${c}" style="background:${c}" class="${c === curColor ? 'on' : ''}" title="色"></button>`).join('');
   }
@@ -547,7 +572,16 @@ function updProps() {
   }
   $('sizeBox').style.display = kind === 'text' ? '' : 'none';
   if (kind === 'text') $('fsize').value = editing ? editing.ann.size : sa ? sa.size : conf.size;
+  $('ssizeBox').style.display = kind === 'stamp' ? '' : 'none';
+  if (kind === 'stamp') fillSSize(sa ? Math.round((sa.w / ST.unitFactor(sa.sid)) * 10) / 10 : ed.stamp.size);
+  $('bStampPick').style.display = t === 'stamp' ? '' : 'none';
+  if (t === 'stamp') {
+    const im = ST.stampImage(ed.stamp.sid, ed.stamp.color);
+    $('stampCur').src = im ? im.url : '';
+    $('stampCurName').textContent = ST.stampName(ed.stamp.sid);
+  }
   $('bDelAnn').hidden = !(t === 'select' && sa);
+  $('bRotAnn').hidden = !(t === 'select' && sa && sa.type !== 'ink');
 }
 $('colors').addEventListener('click', (e) => {
   const c = e.target.closest('[data-c]')?.dataset.c;
@@ -561,9 +595,32 @@ $('colors').addEventListener('click', (e) => {
     pushUndo();
     sa.color = c;
     drawOverlay();
-  } else ed[ed.tool].color = c;
+  } else {
+    ed[ed.tool].color = c;
+    if (ed.tool === 'stamp') saveStampPref();
+  }
   updProps();
 });
+$('ssize').onchange = () => {
+  const v = +$('ssize').value;
+  const sa = selAnn();
+  if (sa && sa.type === 'stamp') {
+    pushUndo();
+    sa.w = +(v * ST.unitFactor(sa.sid)).toFixed(2);
+    drawOverlay();
+  } else {
+    ed.stamp.size = v;
+    if (!ST.stampImage(ed.stamp.sid)?.natW) ed.stamp.bsize = v;
+    saveStampPref();
+  }
+};
+$('bRotAnn').onclick = () => {
+  const sa = selAnn();
+  if (!sa) return;
+  pushUndo();
+  sa.a = (sa.a + 270) % 360;
+  drawOverlay();
+};
 $('width').oninput = () => {
   const v = +$('width').value;
   const sa = selAnn();
@@ -647,9 +704,11 @@ function selShape(a) {
     const m = a.width / 2 + 4;
     return `<rect class="selbox" x="${x0 - m}" y="${y0 - m}" width="${x1 - x0 + 2 * m}" height="${y1 - y0 + 2 * m}" stroke-width="${1.5 / ed.s}" vector-effect="non-scaling-stroke"/>`;
   }
-  const { w, h } = E.textBox(a);
+  const isS = a.type === 'stamp';
+  const { w, h } = isS ? E.stampBox(a) : E.textBox(a);
   const r = (a.a * Math.PI) / 180, u = [Math.cos(r), -Math.sin(r)], dv = [Math.sin(r), Math.cos(r)], m = 3;
-  const pt = (tx, ty) => `${a.x + u[0] * tx + dv[0] * ty},${a.y + u[1] * tx + dv[1] * ty}`;
+  const ox = isS ? -w / 2 : 0, oy = isS ? -h / 2 : 0;
+  const pt = (tx, ty) => `${a.x + u[0] * (tx + ox) + dv[0] * (ty + oy)},${a.y + u[1] * (tx + ox) + dv[1] * (ty + oy)}`;
   return `<polygon class="selbox" points="${pt(-m, -m)} ${pt(w + m, -m)} ${pt(w + m, h + m)} ${pt(-m, h + m)}" vector-effect="non-scaling-stroke" stroke-width="1.5"/>`;
 }
 function drawOverlay() {
@@ -715,9 +774,15 @@ function distSeg(px, py, a, b) {
   return Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy);
 }
 function hitText(a, x, y, pad = 4) {
-  const { w, h } = E.textBox(a);
+  const { w, h } = a._box || E.textBox(a);
   const r = (a.a * Math.PI) / 180;
-  const rx = x - a.x, ry = y - a.y;
+  let rx = x - a.x, ry = y - a.y;
+  if (a._box) {
+    // スタンプは中心基準なので、左上基準に直す
+    const u = [Math.cos(r), -Math.sin(r)], d = [Math.sin(r), Math.cos(r)];
+    rx += (u[0] * w) / 2 + (d[0] * h) / 2;
+    ry += (u[1] * w) / 2 + (d[1] * h) / 2;
+  }
   const tx = rx * Math.cos(r) - ry * Math.sin(r);
   const ty = rx * Math.sin(r) + ry * Math.cos(r);
   return tx >= -pad && tx <= w + pad && ty >= -pad && ty <= h + pad;
@@ -727,6 +792,10 @@ function hitAnn(x, y, tol) {
   for (let i = p.ann.length - 1; i >= 0; i--) {
     const a = p.ann[i];
     if (a.type === 'text' && hitText(a, x, y, tol)) return a;
+    if (a.type === 'stamp') {
+      const { w, h } = E.stampBox(a);
+      if (hitText({ x: a.x - 0, y: a.y, a: a.a, _box: { w, h } }, x, y, tol)) return a;
+    }
     if (a.type === 'ink') {
       const lim = a.width / 2 + tol;
       if (a.pts.length === 1 && Math.hypot(x - a.pts[0][0], y - a.pts[0][1]) < lim) return a;
@@ -765,12 +834,22 @@ stage.addEventListener('pointerdown', (e) => {
   const touch = e.pointerType === 'touch';
   const draw = !touch || ed.finger;
   const t = ed.tool;
+  if (ed.crop) {
+    const r = $('wrap').getBoundingClientRect();
+    act = { kind: 'crop', id: e.pointerId, X0: (e.clientX - r.left) / ed.s, Y0: (e.clientY - r.top) / ed.s, touch };
+    act.X1 = act.X0; act.Y1 = act.Y0;
+    return;
+  }
   if (t === 'hand' || !draw) {
-    act = { kind: 'pan', id: e.pointerId, x: e.clientX, y: e.clientY, touch };
+    act = { kind: 'pan', id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, touch, bxy: evBase(e) };
     return;
   }
   const [x, y] = evBase(e);
   if (editing && t !== 'text') commitText();
+  if (t === 'stamp') {
+    act = { kind: 'stamp', id: e.pointerId, x: e.clientX, y: e.clientY, bx: x, by: y, touch };
+    return;
+  }
   if (t === 'pen' || t === 'marker') {
     if (editing) commitText();
     const c = ed[t];
@@ -836,6 +915,11 @@ stage.addEventListener('pointermove', (e) => {
   } else if (act.kind === 'erase') {
     const [x, y] = evBase(e);
     eraseAt(x, y);
+  } else if (act.kind === 'crop') {
+    const r = $('wrap').getBoundingClientRect();
+    act.X1 = (e.clientX - r.left) / ed.s;
+    act.Y1 = (e.clientY - r.top) / ed.s;
+    drawCropRect(act);
   } else if (act.kind === 'move') {
     const [x, y] = evBase(e);
     if (!act.moved) {
@@ -883,6 +967,14 @@ function endPointer(e) {
       const ang = cur().rot, off = ed.text.size * 0.6, r = (ang * Math.PI) / 180;
       startText({ id: nid('a'), type: 'text', x: a.bx - Math.sin(r) * off, y: a.by - Math.cos(r) * off, a: ang, size: ed.text.size, color: ed.text.color, text: '' }, true);
     }
+  } else if (a.kind === 'pan' && a.touch && ed.tool === 'stamp' && e.type === 'pointerup' && Math.hypot(e.clientX - a.x0, e.clientY - a.y0) < 10) {
+    // 指でのタップでもスタンプを押せる
+    placeStamp(a.bxy[0], a.bxy[1]);
+  } else if (a.kind === 'stamp' && e.type === 'pointerup') {
+    if (Math.hypot(e.clientX - a.x, e.clientY - a.y) > 12) return;
+    placeStamp(a.bx, a.by);
+  } else if (a.kind === 'crop') {
+    finishCrop(a, e.type === 'pointerup');
   } else if (a.kind === 'move' && !a.moved && a.ann.type === 'text' && Date.now() - a.t0 < 400) {
     // 選択中の文字をもう一度タップで編集
     if (a.ann.id === a.prevSel) startText(a.ann, false);
@@ -1032,3 +1124,165 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 }
 // テスト用
 window.__app = { get pages() { return pages; }, ed, E };
+
+// ---------- スタンプ選び ----------
+function placeStamp(x, y) {
+  const im = ST.stampImage(ed.stamp.sid, ed.stamp.color);
+  if (!im) return;
+  pushUndo();
+  cur().ann.push({ id: nid('a'), type: 'stamp', sid: ed.stamp.sid, x: +x.toFixed(2), y: +y.toFixed(2), w: +(ed.stamp.size * ST.unitFactor(ed.stamp.sid)).toFixed(2), a: cur().rot, color: ed.stamp.color });
+  drawOverlay();
+}
+const GROUPS = [['fire', '自動火災報知設備'], ['check', '点検用']];
+let panelShown = false;
+function stampBtn(id, extra = '') {
+  const im = ST.stampImage(id, ed.stamp.color);
+  if (!im) return '';
+  return `<button data-sid="${id}" class="${id === ed.stamp.sid ? 'on' : ''}" title="${esc(ST.stampName(id))}"><img src="${im.url}" alt=""><span>${esc(ST.stampName(id))}</span>${extra}</button>`;
+}
+function openStampPanel() {
+  panelShown = true;
+  const P = $('stampPanel');
+  const mine = ST.customStamps();
+  P.innerHTML = GROUPS.map(([g, label]) => `<h4>${label}</h4><div class="sgrid">${ST.BUILTIN.filter((s) => s.g === g).map((s) => stampBtn(s.id)).join('')}</div>`).join('') +
+    `<h4>自分で登録したスタンプ ${mine.length ? '<button id="sDelMode" class="ghost">削除する</button>' : ''}</h4>` +
+    (mine.length ? `<div class="sgrid">${mine.map((s) => stampBtn(s.id, '<b class="del" data-del="' + s.id + '">×</b>')).join('')}</div>` : '<p class="snote">まだありません。下のボタンから登録できます。</p>') +
+    `<div class="sactions"><button id="sCrop" class="accent">図面から切り抜いて登録</button><button id="sText">文字スタンプを作る</button><button id="sClose" class="primary">閉じる</button></div>
+    <p class="snote">自動火災報知設備の記号は JIS の図示記号をもとにしています。お使いの凡例と形が違うものは「図面から切り抜いて登録」で、凡例の記号をそのままスタンプにできます。登録したスタンプはこの端末に保存されます。</p>`;
+  P.hidden = false;
+}
+function closeStampPanel() {
+  $('stampPanel').hidden = true;
+  $('stampPanel').classList.remove('deleting');
+}
+$('bStampPick').onclick = () => ($('stampPanel').hidden ? openStampPanel() : closeStampPanel());
+$('stampPanel').addEventListener('click', async (e) => {
+  const P = $('stampPanel');
+  const del = e.target.closest('[data-del]');
+  if (del) {
+    e.stopPropagation();
+    const id = del.dataset.del;
+    if (!(await confirmBox('スタンプを削除しますか？', `「${ST.stampName(id)}」を一覧から削除します。すでに押したスタンプも表示されなくなります。`, '削除する'))) return;
+    ST.removeCustom(id);
+    if (ed.stamp.sid === id) ed.stamp.sid = 'f_sado';
+    openStampPanel();
+    P.classList.add('deleting');
+    drawOverlay();
+    updProps();
+    return;
+  }
+  const b = e.target.closest('[data-sid]');
+  if (b) {
+    if (P.classList.contains('deleting')) return;
+    ed.stamp.sid = b.dataset.sid;
+    const im = ST.stampImage(ed.stamp.sid);
+    ed.stamp.size = im && im.natW ? Math.round(im.natW * 10) / 10 : ed.stamp.bsize || 12;
+    saveStampPref();
+    closeStampPanel();
+    updProps();
+    toast('ページをタップするとスタンプを押せます');
+    return;
+  }
+  if (e.target.id === 'sDelMode') P.classList.toggle('deleting');
+  else if (e.target.id === 'sClose') closeStampPanel();
+  else if (e.target.id === 'sCrop') startCrop();
+  else if (e.target.id === 'sText') textStampDialog();
+});
+function textStampDialog() {
+  closeStampPanel();
+  const b = modal(`<h3>文字スタンプを作る</h3><p>スタンプにする文字を入れてください（例：消、済、要是正）。</p>
+    <input type="text" id="mName" maxlength="8" placeholder="文字">
+    <p style="margin:12px 0 6px">形</p>
+    <div class="btns" style="justify-content:flex-start;margin:0" id="mShape"><button data-s="circle" class="on">丸で囲む</button><button data-s="rect">四角で囲む</button><button data-s="none">囲まない</button></div>
+    <div class="btns"><button id="mNo">キャンセル</button><button id="mOk" class="primary">作る</button></div>`);
+  let shape = 'circle';
+  b.querySelector('#mShape').onclick = (e) => {
+    const x = e.target.closest('[data-s]');
+    if (!x) return;
+    shape = x.dataset.s;
+    b.querySelectorAll('#mShape button').forEach((y) => y.classList.toggle('on', y === x));
+  };
+  b.querySelector('#mNo').onclick = closeModal;
+  b.querySelector('#mOk').onclick = () => {
+    const t = b.querySelector('#mName').value.trim();
+    if (!t) return;
+    const s = ST.addTextStamp(t, shape);
+    ed.stamp.sid = s.id;
+    ed.stamp.size = ed.stamp.bsize || 12;
+    saveStampPref();
+    closeModal();
+    updProps();
+    toast('ページをタップするとスタンプを押せます');
+  };
+  setTimeout(() => b.querySelector('#mName')?.focus(), 50);
+}
+
+// ---------- 図面から切り抜いて登録 ----------
+function startCrop() {
+  closeStampPanel();
+  commitText();
+  ed.crop = true;
+  $('cropBar').hidden = false;
+  $('stage').dataset.tool = 'crop';
+}
+function endCrop() {
+  ed.crop = false;
+  $('cropBar').hidden = true;
+  $('stage').dataset.tool = ed.tool;
+  drawOverlay();
+}
+$('bCropCancel').onclick = endCrop;
+function drawCropRect(a) {
+  drawOverlay();
+  const x = Math.min(a.X0, a.X1), y = Math.min(a.Y0, a.Y1);
+  const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  r.setAttribute('class', 'croprect');
+  r.setAttribute('x', x);
+  r.setAttribute('y', y);
+  r.setAttribute('width', Math.abs(a.X1 - a.X0));
+  r.setAttribute('height', Math.abs(a.Y1 - a.Y0));
+  r.setAttribute('vector-effect', 'non-scaling-stroke');
+  $('overlay').appendChild(r);
+}
+async function finishCrop(a, ok) {
+  const X = Math.min(a.X0, a.X1), Y = Math.min(a.Y0, a.Y1);
+  const W = Math.abs(a.X1 - a.X0), H = Math.abs(a.Y1 - a.Y0);
+  if (!ok || W * ed.s < 8 || H * ed.s < 8) {
+    drawOverlay();
+    return;
+  }
+  endCrop();
+  const scale = Math.max(2, Math.min(12, 480 / Math.max(W, H)));
+  let url;
+  try {
+    const cv = await E.renderRegion(cur(), X, Y, W, H, scale);
+    url = ST.canvasToStampUrl(cv);
+  } catch (err) {
+    console.error(err);
+    toast('切り抜きに失敗しました');
+    return;
+  }
+  const b = modal(`<h3>スタンプとして登録</h3>
+    <div style="text-align:center;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:12px"><img src="${url}" style="max-width:100%;max-height:140px"></div>
+    <p>名前を付けてください（例：消火器、誘導灯）。</p>
+    <input type="text" id="mName" maxlength="20" placeholder="名前">
+    <div class="btns"><button id="mNo">キャンセル</button><button id="mOk" class="primary">登録する</button></div>`);
+  b.querySelector('#mNo').onclick = closeModal;
+  const go = () => {
+    const name = b.querySelector('#mName').value.trim() || '登録したスタンプ';
+    try {
+      const s = ST.addImageStamp(name, url, W / H, Math.round(W * 10) / 10);
+      ed.stamp.sid = s.id;
+      ed.stamp.size = s.natW;
+      saveStampPref();
+      closeModal();
+      setTool('stamp');
+      toast(`「${name}」を登録しました。ページをタップすると押せます`, 3500);
+    } catch (err) {
+      toast(err.message, 4000);
+    }
+  };
+  b.querySelector('#mOk').onclick = go;
+  b.querySelector('#mName').addEventListener('keydown', (e) => e.key === 'Enter' && !e.isComposing && go());
+  setTimeout(() => b.querySelector('#mName')?.focus(), 50);
+}

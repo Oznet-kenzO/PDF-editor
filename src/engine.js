@@ -5,6 +5,7 @@ import { PDFDocument, rgb, degrees, LineCapStyle, LineJoinStyle, pushGraphicsSta
 import fontkit from '@pdf-lib/fontkit';
 import hbWasmUrl from 'harfbuzzjs/dist/harfbuzz-subset.wasm?url';
 import { subsetFont } from './subset.js';
+import { stampImage } from './stamps.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -119,6 +120,12 @@ export function annSvg(a, hidden) {
   if (a.type === 'ink') {
     return `<path data-id="${a.id}" d="${inkPath(a.pts)}" fill="none" stroke="${esc(a.color)}" stroke-width="${a.width}" stroke-opacity="${a.opacity ?? 1}" stroke-linecap="round" stroke-linejoin="round"/>`;
   }
+  if (a.type === 'stamp') {
+    const im = stampImage(a.sid, a.color);
+    if (!im) return '';
+    const h = a.w / im.ar;
+    return `<image data-id="${a.id}" href="${im.url}" x="${a.x - a.w / 2}" y="${a.y - h / 2}" width="${a.w}" height="${h}" preserveAspectRatio="none" transform="rotate(${-a.a} ${a.x} ${a.y})"/>`;
+  }
   if (a.type === 'text') {
     if (hidden) return '';
     const lines = a.text.split('\n');
@@ -135,6 +142,26 @@ export function textBox(a) {
   const lines = a.text.split('\n');
   const w = Math.max(a.size * 0.5, ...lines.map((l) => mctx.measureText(l).width));
   return { w, h: a.size * (lines.length - 1) * LH + a.size * 1.12 };
+}
+
+export function stampBox(a) {
+  const im = stampImage(a.sid, a.color);
+  return { w: a.w, h: a.w / (im ? im.ar : 1) };
+}
+
+// ページの一部だけを高解像度で描く（スタンプ登録用）。X,Y,W,H は表示座標
+export async function renderRegion(item, X, Y, W, H, scale) {
+  const src = sources.get(item.src);
+  const page = await src.pdf.getPage(item.idx + 1);
+  const vp = page.getViewport({ scale, rotation: (page.rotate + item.rot) % 360, offsetX: -X * scale, offsetY: -Y * scale });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(W * scale));
+  canvas.height = Math.max(1, Math.round(H * scale));
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvas, canvasContext: ctx, viewport: vp }).promise;
+  return canvas;
 }
 
 function hexToRgb(h) {
@@ -182,6 +209,16 @@ export async function exportPdf(items, onProgress) {
   if (allText.trim()) {
     font = await out.embedFont(await getFontFor(allText), { subset: false });
   }
+  const stampImgs = new Map();
+  const getStampImg = async (a) => {
+    const im = stampImage(a.sid, a.color);
+    if (!im) return null;
+    if (!stampImgs.has(im.url)) {
+      const bytes = Uint8Array.from(atob(im.url.split(',')[1]), (ch) => ch.charCodeAt(0));
+      stampImgs.set(im.url, { img: await out.embedPng(bytes), ar: im.ar });
+    }
+    return stampImgs.get(im.url);
+  };
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
     const base = sources.get(it.src).pages[it.idx];
@@ -196,6 +233,17 @@ export async function exportPdf(items, onProgress) {
         page.pushOperators(pushGraphicsState(), setLineJoin(LineJoinStyle.Round));
         page.drawSvgPath(path, { x: 0, y: 0, borderColor: hexToRgb(a.color), borderWidth: a.width, borderOpacity: a.opacity ?? 1, borderLineCap: LineCapStyle.Round });
         page.pushOperators(popGraphicsState());
+      } else if (a.type === 'stamp') {
+        const st = await getStampImg(a);
+        if (!st) continue;
+        const w = a.w, h = a.w / st.ar;
+        const rad = (a.a * Math.PI) / 180;
+        const u = [Math.cos(rad), -Math.sin(rad)], d = [Math.sin(rad), Math.cos(rad)];
+        // 画像の左下（スタンプ自身の向きで）
+        const bx = a.x - (u[0] * w) / 2 + (d[0] * h) / 2;
+        const by = a.y - (u[1] * w) / 2 + (d[1] * h) / 2;
+        const [px, py] = conv(bx, by);
+        page.drawImage(st.img, { x: px, y: py, width: w, height: h, rotate: degrees(base.rotate + a.a) });
       } else if (a.type === 'text' && font) {
         const rad = (a.a * Math.PI) / 180;
         const dx = Math.sin(rad), dy = Math.cos(rad);

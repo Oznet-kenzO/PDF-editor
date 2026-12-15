@@ -82,12 +82,16 @@
         <button data-tool="pen" title="ペン"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><span>ペン</span></button>
         <button data-tool="marker" title="マーカー"><svg viewBox="0 0 24 24"><path d="m9 11-5 5v4h4l5-5M9 11l6-6 4 4-6 6M9 11l4 4"/></svg><span>マーカー</span></button>
         <button data-tool="eraser" title="消しゴム"><svg viewBox="0 0 24 24"><path d="m7 21-4-4L14 6l6 6-9 9zM9 21h12M9 11l6 6"/></svg><span>消しゴム</span></button>
+        <button data-tool="stamp" title="スタンプ（消防設備の記号など）"><svg viewBox="0 0 24 24"><path d="M9 3h6l-1 7h4a2 2 0 0 1 2 2v3H4v-3a2 2 0 0 1 2-2h4zM4 19h16"/></svg><span>スタンプ</span></button>
         <button data-tool="text" title="文字"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg><span>文字</span></button>
       </div>
       <div class="grp" id="props">
         <div id="colors" class="colors"></div>
         <label class="slider" id="widthBox" title="太さ">太さ<input id="width" type="range" min="0.5" max="12" step="0.5" value="2"></label>
+        <button id="bStampPick" class="stamp-pick" title="スタンプを選ぶ"><img id="stampCur" alt=""><span id="stampCurName"></span>▼</button>
         <label class="slider" id="sizeBox" title="文字の大きさ">大きさ<select id="fsize"></select></label>
+        <label class="slider" id="ssizeBox" title="スタンプの大きさ（幅）">大きさ<select id="ssize"></select></label>
+        <button id="bRotAnn" hidden title="選んだ書き込みを右に90度回す">90°回転</button>
         <button id="bDelAnn" class="danger" hidden>消す</button>
         <label class="toggle" title="オフにすると、指はスクロール・ペンだけで書き込みます"><input type="checkbox" id="finger"><span>指で書く</span></label>
       </div>
@@ -103,6 +107,8 @@
     <div id="stage"><div id="sheet"><div id="wrap"><canvas id="pcanvas"></canvas><svg id="overlay"></svg></div></div></div>
   </section>
 
+  <div id="stampPanel" hidden></div>
+  <div id="cropBar" hidden><span>スタンプにしたい記号を、指やペンで四角く囲んでください</span><button id="bCropCancel">やめる</button></div>
   <div id="modal" hidden><div class="box" id="modalBox"></div></div>
   <div id="toast" hidden></div>
   <input type="file" id="file" accept="application/pdf,.pdf" multiple hidden>

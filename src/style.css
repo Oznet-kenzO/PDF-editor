@@ -167,3 +167,30 @@ section[hidden] { display: none; }
   #grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* スタンプ */
+.stamp-pick { gap: 6px; padding: 4px 10px; max-width: 220px; }
+.stamp-pick img { width: 28px; height: 28px; object-fit: contain; }
+.stamp-pick span { font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+#stampPanel {
+  position: fixed; z-index: 40; left: 50%; transform: translateX(-50%); top: 120px;
+  width: min(640px, calc(100vw - 20px)); max-height: calc(100vh - 150px); overflow: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 10px 40px rgba(0,0,0,.3); padding: 14px;
+}
+#stampPanel h4 { margin: 12px 0 6px; font-size: 14px; color: var(--mute); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#stampPanel h4:first-child { margin-top: 0; }
+.sgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.sgrid button { flex-direction: column; min-height: 92px; padding: 6px; gap: 4px; position: relative; background: #fff; color: #14110f; }
+.sgrid button img { width: 52px; height: 44px; object-fit: contain; }
+.sgrid button span { font-size: 11px; white-space: normal; line-height: 1.25; text-align: center; }
+.sgrid button.on { box-shadow: 0 0 0 3px var(--acc); }
+.sgrid .del { position: absolute; top: 2px; right: 4px; color: var(--red); font-weight: 700; display: none; }
+#stampPanel.deleting .sgrid .del { display: block; }
+.sactions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.snote { font-size: 12px; color: var(--mute); margin: 8px 0 0; }
+#cropBar {
+  position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); top: 130px; display: flex; gap: 12px; align-items: center;
+  background: #14110f; color: #fff; padding: 8px 10px 8px 16px; border-radius: 12px; max-width: 94vw;
+}
+#cropBar button { background: #fff; color: #14110f; }
+.croprect { fill: rgba(29,43,216,.12); stroke: #1d2bd8; stroke-dasharray: 6 4; }

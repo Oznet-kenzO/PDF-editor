@@ -478,13 +478,15 @@ const COLORS = {
   marker: ['#facc15', '#4ade80', '#f472b6', '#38bdf8'],
   text: ['#14110f', '#e02424', '#1d4ed8', '#15803d'],
   stamp: ['#e02424', '#14110f', '#1d4ed8', '#15803d'],
+  shape: ['#e02424', '#14110f', '#1d4ed8', '#15803d'],
 };
 const SSIZES = [5, 6, 8, 10, 12, 14, 16, 20, 24, 30, 40, 50, 60, 80];
 const SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64];
 const ed = {
-  cur: 0, tool: 'pen', zoom: 1, s: 1, selId: null, finger: !isIOS, fingerTouched: false,
+  cur: 0, scope: null, tool: 'pen', zoom: 1, s: 1, selId: null, finger: !isIOS, fingerTouched: false,
   pen: { color: COLORS.pen[0], width: 1.5 },
-  marker: { color: COLORS.marker[0], width: 12 },
+  marker: { color: COLORS.marker[0], width: 12, straight: false },
+  shape: { color: COLORS.shape[0], width: 2, kind: 'line' },
   text: { color: COLORS.text[0], size: 12 },
   stamp: { color: COLORS.stamp[0], size: 12, bsize: 12, sid: 'f_sado' },
   crop: false,
@@ -514,8 +516,11 @@ function openEditor(i) {
   if (!pages.length) return;
   view = 'edit';
   ed.cur = Math.max(0, Math.min(i, pages.length - 1));
+  // 2 ページ以上選んで開いたときは、選んだページだけを順に送る
+  ed.scope = sel.size > 1 && sel.has(cur().id) ? new Set(sel) : null;
   ed.zoom = 1;
   ed.selId = null;
+  document.body.classList.add('editing');
   $('gridView').hidden = true;
   $('editView').hidden = false;
   setTool(ed.tool);
@@ -526,6 +531,7 @@ function showGrid() {
   closeStampPanel();
   if (ed.crop) endCrop();
   view = 'grid';
+  document.body.classList.remove('editing');
   $('editView').hidden = true;
   $('gridView').hidden = false;
   renderGrid();
@@ -556,7 +562,7 @@ function selAnn() {
 function updProps() {
   const t = ed.tool;
   const sa = selAnn();
-  const kind = editing ? 'text' : t === 'select' ? (sa ? (sa.type === 'text' ? 'text' : sa.type === 'stamp' ? 'stamp' : sa.opacity < 1 ? 'marker' : 'pen') : null) : t === 'eraser' || t === 'hand' ? null : t;
+  const kind = editing ? 'text' : t === 'select' ? (sa ? (sa.type === 'text' ? 'text' : sa.type === 'stamp' ? 'stamp' : sa.opacity < 1 ? 'marker' : sa.type === 'shape' ? 'shape' : 'pen') : null) : t === 'eraser' || t === 'hand' ? null : t;
   const conf = kind && ed[kind];
   const curColor = editing ? editing.ann.color : sa ? sa.color : conf && conf.color;
   const sid = kind === 'stamp' ? (sa ? sa.sid : ed.stamp.sid) : null;
@@ -565,10 +571,14 @@ function updProps() {
   if (kind) {
     $('colors').innerHTML = COLORS[kind].map((c) => `<button data-c="${c}" style="background:${c}" class="${c === curColor ? 'on' : ''}" title="色"></button>`).join('');
   }
-  $('widthBox').style.display = kind === 'pen' || kind === 'marker' ? '' : 'none';
-  if (kind === 'pen' || kind === 'marker') {
+  $('shapes').style.display = t === 'shape' ? '' : 'none';
+  document.querySelectorAll('#shapes button').forEach((b) => b.classList.toggle('on', b.dataset.shape === ed.shape.kind));
+  $('straightBox').style.display = t === 'marker' ? '' : 'none';
+  const hasWidth = kind === 'pen' || kind === 'marker' || kind === 'shape';
+  $('widthBox').style.display = hasWidth ? '' : 'none';
+  if (hasWidth) {
     $('width').max = kind === 'marker' ? 30 : 12;
-    $('width').value = sa && sa.type === 'ink' ? sa.width : conf.width;
+    $('width').value = sa ? sa.width : conf.width;
   }
   $('sizeBox').style.display = kind === 'text' ? '' : 'none';
   if (kind === 'text') $('fsize').value = editing ? editing.ann.size : sa ? sa.size : conf.size;
@@ -581,7 +591,7 @@ function updProps() {
     $('stampCurName').textContent = ST.stampName(ed.stamp.sid);
   }
   $('bDelAnn').hidden = !(t === 'select' && sa);
-  $('bRotAnn').hidden = !(t === 'select' && sa && sa.type !== 'ink');
+  $('bRotAnn').hidden = !(t === 'select' && sa && (sa.type === 'text' || sa.type === 'stamp'));
 }
 $('colors').addEventListener('click', (e) => {
   const c = e.target.closest('[data-c]')?.dataset.c;
@@ -601,6 +611,13 @@ $('colors').addEventListener('click', (e) => {
   }
   updProps();
 });
+$('shapes').addEventListener('click', (e) => {
+  const k = e.target.closest('[data-shape]')?.dataset.shape;
+  if (!k) return;
+  ed.shape.kind = k;
+  updProps();
+});
+$('straight').onchange = () => (ed.marker.straight = $('straight').checked);
 $('ssize').onchange = () => {
   const v = +$('ssize').value;
   const sa = selAnn();
@@ -624,7 +641,7 @@ $('bRotAnn').onclick = () => {
 $('width').oninput = () => {
   const v = +$('width').value;
   const sa = selAnn();
-  if (sa && sa.type === 'ink') {
+  if (sa && (sa.type === 'ink' || sa.type === 'shape')) {
     if (!$('width')._u) pushUndo(), ($('width')._u = 1);
     sa.width = v;
     drawOverlay();
@@ -679,6 +696,7 @@ async function renderCanvas() {
   if (tok !== renderTok) return;
   c.id = 'pcanvas';
   $('pcanvas').replaceWith(c);
+  $('wrap').style.backgroundImage = '';
 }
 function renderEditor() {
   const p = cur();
@@ -688,16 +706,26 @@ function renderEditor() {
   layoutPage();
   drawOverlay();
   renderCanvas();
-  $('pageNo').textContent = `${ed.cur + 1} / ${pages.length}`;
-  $('bPrev').disabled = ed.cur === 0;
-  $('bNext').disabled = ed.cur >= pages.length - 1;
+  const list = navList(), at = list.indexOf(p);
+  $('pageNo').innerHTML = list.length < pages.length
+    ? `${at + 1} / ${list.length}<small>選択中（全体の ${ed.cur + 1} ページ目）</small>`
+    : `${ed.cur + 1} / ${pages.length}`;
+  $('bPrev').disabled = at <= 0;
+  $('bNext').disabled = at >= list.length - 1;
   updProps();
 }
 function scheduleRerender() {
   clearTimeout(rerenderT);
   rerenderT = setTimeout(renderCanvas, 250);
 }
+// 図形の大きさを変えるつまみ。[p の x の添字, y の添字]
+const shapeHandles = (a) => (a.shape === 'line' || a.shape === 'arrow' ? [[0, 1], [2, 3]] : [[0, 1], [2, 1], [2, 3], [0, 3]]);
 function selShape(a) {
+  if (a.type === 'shape') {
+    const [x1, y1, x2, y2] = a.p, m = a.width / 2 + 4;
+    return `<rect class="selbox" x="${Math.min(x1, x2) - m}" y="${Math.min(y1, y2) - m}" width="${Math.abs(x2 - x1) + 2 * m}" height="${Math.abs(y2 - y1) + 2 * m}" stroke-width="1.5" vector-effect="non-scaling-stroke"/>` +
+      shapeHandles(a).map(([i, j]) => `<circle class="handle" cx="${a.p[i]}" cy="${a.p[j]}" r="${7 / ed.s}" stroke-width="2" vector-effect="non-scaling-stroke"/>`).join('');
+  }
   if (a.type === 'ink') {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const [x, y] of a.pts) (x0 = Math.min(x0, x)), (y0 = Math.min(y0, y)), (x1 = Math.max(x1, x)), (y1 = Math.max(y1, y));
@@ -724,10 +752,26 @@ function goPage(i) {
   ed.cur = i;
   ed.selId = null;
   $('stage').scrollTop = 0;
+  // 描画が終わるまで前のページの絵が残らないよう、縮小画像（なければ白紙）を出しておく
+  const c = document.createElement('canvas');
+  c.id = 'pcanvas';
+  $('pcanvas').replaceWith(c);
+  const th = thumbCache.get(tkey(cur()));
+  $('wrap').style.backgroundImage = th ? `url(${th})` : '';
   renderEditor();
 }
-$('bPrev').onclick = () => goPage(ed.cur - 1);
-$('bNext').onclick = () => goPage(ed.cur + 1);
+// ページ送りの対象
+function navList() {
+  const p = cur();
+  return ed.scope && ed.scope.has(p.id) ? pages.filter((x) => ed.scope.has(x.id)) : pages;
+}
+function stepPage(d) {
+  const list = navList();
+  const p = list[list.indexOf(cur()) + d];
+  if (p) goPage(pages.indexOf(p));
+}
+$('bPrev').onclick = () => stepPage(-1);
+$('bNext').onclick = () => stepPage(1);
 function setZoom(z, cx, cy) {
   const st = $('stage');
   const r = $('wrap').getBoundingClientRect();
@@ -736,9 +780,9 @@ function setZoom(z, cx, cy) {
   const ux = (cx - r.left) / ed.s, uy = (cy - r.top) / ed.s;
   ed.zoom = Math.max(0.3, Math.min(6, z));
   layoutPage();
-  const r2 = $('wrap').getBoundingClientRect();
-  st.scrollLeft += r2.left + ux * ed.s - cx;
-  st.scrollTop += r2.top + uy * ed.s - cy;
+  const nr = $('wrap').getBoundingClientRect();
+  st.scrollLeft += nr.left + ux * ed.s - cx;
+  st.scrollTop += nr.top + uy * ed.s - cy;
   scheduleRerender();
 }
 $('bZoomIn').onclick = () => setZoom(ed.zoom * 1.25);
@@ -787,7 +831,7 @@ function hitText(a, x, y, pad = 4) {
   const ty = rx * Math.sin(r) + ry * Math.cos(r);
   return tx >= -pad && tx <= w + pad && ty >= -pad && ty <= h + pad;
 }
-function hitAnn(x, y, tol) {
+function hitAnn(x, y, tol, inside) {
   const p = cur();
   for (let i = p.ann.length - 1; i >= 0; i--) {
     const a = p.ann[i];
@@ -796,14 +840,42 @@ function hitAnn(x, y, tol) {
       const { w, h } = E.stampBox(a);
       if (hitText({ x: a.x - 0, y: a.y, a: a.a, _box: { w, h } }, x, y, tol)) return a;
     }
+    if (a.type === 'shape') {
+      const lim = a.width / 2 + tol;
+      for (const l of E.shapeLines(a)) for (let k = 1; k < l.length; k++) if (distSeg(x, y, l[k - 1], l[k]) < lim) return a;
+    }
     if (a.type === 'ink') {
       const lim = a.width / 2 + tol;
       if (a.pts.length === 1 && Math.hypot(x - a.pts[0][0], y - a.pts[0][1]) < lim) return a;
       for (let k = 1; k < a.pts.length; k++) if (distSeg(x, y, a.pts[k - 1], a.pts[k]) < lim) return a;
     }
   }
+  // 選択のときは、ほかに何もなければ四角・丸の内側でもつかめる
+  if (inside) for (let i = p.ann.length - 1; i >= 0; i--) {
+    const a = p.ann[i];
+    if (a.type !== 'shape' || (a.shape !== 'rect' && a.shape !== 'ellipse')) continue;
+    const [x1, y1, x2, y2] = a.p;
+    if (x > Math.min(x1, x2) && x < Math.max(x1, x2) && y > Math.min(y1, y2) && y < Math.max(y1, y2)) return a;
+  }
   return null;
 }
+// 図形の動かしている点を整える。ほぼ水平・垂直の線、ほぼ正方形・正円はぴったりにする（Shift で強制）
+function snapPoint(shape, ax, ay, x, y, force) {
+  const dx = x - ax, dy = y - ay, w = Math.abs(dx), h = Math.abs(dy);
+  if (shape === 'line' || shape === 'arrow') {
+    if (force) {
+      const t = (Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI) / 4, l = Math.hypot(dx, dy);
+      return [ax + l * Math.cos(t), ay + l * Math.sin(t)];
+    }
+    if (h < w * 0.05) return [x, ay];
+    if (w < h * 0.05) return [ax, y];
+  } else if (force || Math.abs(w - h) < Math.max(w, h) * 0.07) {
+    const m = Math.max(w, h);
+    return [ax + (dx < 0 ? -m : m), ay + (dy < 0 ? -m : m)];
+  }
+  return [x, y];
+}
+const r2 = (v) => +v.toFixed(2);
 
 // ---- ポインター操作 ----
 const touches = new Map();
@@ -850,7 +922,13 @@ stage.addEventListener('pointerdown', (e) => {
     act = { kind: 'stamp', id: e.pointerId, x: e.clientX, y: e.clientY, bx: x, by: y, touch };
     return;
   }
-  if (t === 'pen' || t === 'marker') {
+  if (t === 'shape' || (t === 'marker' && ed.marker.straight)) {
+    const c = ed[t];
+    const ann = { id: nid('a'), type: 'shape', shape: t === 'shape' ? c.kind : 'line', color: c.color, width: c.width, opacity: t === 'marker' ? 0.4 : 1, p: [r2(x), r2(y), r2(x), r2(y)] };
+    const before = JSON.stringify(pages);
+    cur().ann.push(ann);
+    act = { kind: 'shape', id: e.pointerId, ann, i: 2, j: 3, before, touch };
+  } else if (t === 'pen' || t === 'marker') {
     if (editing) commitText();
     const c = ed[t];
     const ann = { id: nid('a'), type: 'ink', color: c.color, width: c.width, opacity: t === 'marker' ? 0.4 : 1, pts: [[x, y]] };
@@ -873,7 +951,13 @@ stage.addEventListener('pointerdown', (e) => {
   } else if (t === 'text') {
     act = { kind: 'text', id: e.pointerId, x: e.clientX, y: e.clientY, bx: x, by: y, touch };
   } else if (t === 'select') {
-    const a = hitAnn(x, y, 8 / ed.s);
+    const sh = selAnn();
+    const hd = sh && sh.type === 'shape' && shapeHandles(sh).find(([i, j]) => Math.hypot(x - sh.p[i], y - sh.p[j]) < 16 / ed.s);
+    if (hd) {
+      act = { kind: 'resize', id: e.pointerId, ann: sh, i: hd[0], j: hd[1], before: JSON.stringify(pages), moved: false, touch };
+      return;
+    }
+    const a = hitAnn(x, y, 8 / ed.s, true);
     const prevSel = ed.selId;
     ed.selId = a ? a.id : null;
     drawOverlay();
@@ -912,6 +996,12 @@ stage.addEventListener('pointermove', (e) => {
       if (Math.hypot(x - l[0], y - l[1]) >= min) pts.push([+x.toFixed(2), +y.toFixed(2)]);
     }
     act.el.setAttribute('d', E.inkPath(pts));
+  } else if (act.kind === 'shape' || act.kind === 'resize') {
+    const q = act.ann.p, { i, j } = act;
+    const [x, y] = evBase(e);
+    [q[i], q[j]] = snapPoint(act.ann.shape, q[2 - i], q[4 - j], x, y, e.shiftKey).map(r2);
+    act.moved = true;
+    drawOverlay();
   } else if (act.kind === 'erase') {
     const [x, y] = evBase(e);
     eraseAt(x, y);
@@ -929,6 +1019,7 @@ stage.addEventListener('pointermove', (e) => {
     }
     const dx = x - act.lx, dy = y - act.ly;
     if (act.ann.type === 'ink') act.ann.pts = act.ann.pts.map(([px, py]) => [+(px + dx).toFixed(2), +(py + dy).toFixed(2)]);
+    else if (act.ann.type === 'shape') act.ann.p = act.ann.p.map((v, k) => r2(v + (k % 2 ? dy : dx)));
     else (act.ann.x += dx), (act.ann.y += dy);
     act.lx = x;
     act.ly = y;
@@ -947,7 +1038,12 @@ function endPointer(e) {
   if (!act || act.id !== e.pointerId) return;
   const a = act;
   act = null;
-  if (a.kind === 'ink') {
+  if (a.kind === 'shape' && Math.hypot(a.ann.p[2] - a.ann.p[0], a.ann.p[3] - a.ann.p[1]) * ed.s < 5) {
+    // タップしただけのときは何も描かない
+    const p = cur();
+    p.ann = p.ann.filter((x) => x !== a.ann);
+    drawOverlay();
+  } else if (a.kind === 'ink' || a.kind === 'shape' || (a.kind === 'resize' && a.moved)) {
     undoS.push(a.before);
     if (undoS.length > 100) undoS.shift();
     redoS = [];
@@ -990,6 +1086,14 @@ function cancelAct() {
     const p = cur();
     p.ann = p.ann.filter((x) => x !== act.ann);
     act.el.remove();
+  } else if (act && act.kind === 'shape') {
+    const p = cur();
+    p.ann = p.ann.filter((x) => x !== act.ann);
+    drawOverlay();
+  } else if (act && act.kind === 'resize' && act.moved) {
+    const old = JSON.parse(act.before)[ed.cur].ann.find((x) => x.id === act.ann.id);
+    if (old) act.ann.p = old.p;
+    drawOverlay();
   }
   act = null;
 }
@@ -1077,7 +1181,7 @@ function commitText() {
 
 // 文字の編集中は、ツールバーを押しても入力欄のフォーカスを外さない
 $('editBar').addEventListener('pointerdown', (e) => {
-  if (editing && !e.target.closest('select, input, [data-tool], #bBack, #bPrev, #bNext')) e.preventDefault();
+  if (editing && !e.target.closest('select, input, [data-tool], #bBack')) e.preventDefault();
 });
 $('fsize').addEventListener('change', () => editing && editing.ta.focus());
 
@@ -1096,8 +1200,8 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     $('bSave').click();
   } else if (view === 'edit') {
-    if (e.key === 'ArrowLeft' || e.key === 'PageUp') goPage(ed.cur - 1);
-    else if (e.key === 'ArrowRight' || e.key === 'PageDown') goPage(ed.cur + 1);
+    if (e.key === 'ArrowLeft' || e.key === 'PageUp') stepPage(-1);
+    else if (e.key === 'ArrowRight' || e.key === 'PageDown') stepPage(1);
     else if ((e.key === 'Delete' || e.key === 'Backspace') && selAnn()) $('bDelAnn').click();
     else if (e.key === 'Escape') showGrid();
   } else if (view === 'grid') {

@@ -116,7 +116,56 @@ export function inkPath(pts) {
   for (let i = 1; i < pts.length; i++) d += `L${pts[i][0].toFixed(2)} ${pts[i][1].toFixed(2)}`;
   return d;
 }
+// 図形の輪郭。p は base 座標の [x1, y1, x2, y2]（線は始点と終点、四角・丸は対角の 2 点）
+const KAPPA = 0.5522847498;
+function shapeCmds(a) {
+  const [x1, y1, x2, y2] = a.p;
+  if (a.shape === 'rect') return [['M', [x1, y1]], ['L', [x2, y1]], ['L', [x2, y2]], ['L', [x1, y2]], ['Z']];
+  if (a.shape === 'ellipse') {
+    const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2, rx = Math.abs(x2 - x1) / 2, ry = Math.abs(y2 - y1) / 2;
+    const kx = rx * KAPPA, ky = ry * KAPPA;
+    return [
+      ['M', [cx + rx, cy]],
+      ['C', [cx + rx, cy + ky], [cx + kx, cy + ry], [cx, cy + ry]],
+      ['C', [cx - kx, cy + ry], [cx - rx, cy + ky], [cx - rx, cy]],
+      ['C', [cx - rx, cy - ky], [cx - kx, cy - ry], [cx, cy - ry]],
+      ['C', [cx + kx, cy - ry], [cx + rx, cy - ky], [cx + rx, cy]],
+      ['Z'],
+    ];
+  }
+  const out = [['M', [x1, y1]], ['L', [x2, y2]]];
+  if (a.shape === 'arrow') {
+    const len = Math.hypot(x2 - x1, y2 - y1), h = Math.min(6 + a.width * 3, len), t = Math.atan2(y2 - y1, x2 - x1);
+    const tip = (d) => [x2 - h * Math.cos(t + d), y2 - h * Math.sin(t + d)];
+    out.push(['M', tip(0.5)], ['L', [x2, y2]], ['L', tip(-0.5)]);
+  }
+  return out;
+}
+export function shapePath(a, map = (x, y) => [x, y]) {
+  return shapeCmds(a).map(([op, ...pts]) => op + pts.map(([x, y]) => map(x, y).map((v) => v.toFixed(2)).join(' ')).join(' ')).join('');
+}
+// 当たり判定用に、輪郭を折れ線（点の列）の集まりにする
+export function shapeLines(a) {
+  const out = [];
+  let l = null;
+  for (const [op, ...q] of shapeCmds(a)) {
+    if (op === 'M') out.push((l = [q[0]]));
+    else if (op === 'L') l.push(q[0]);
+    else if (op === 'Z') l.push(l[0]);
+    else {
+      const s = l[l.length - 1];
+      for (let i = 1; i <= 12; i++) {
+        const t = i / 12, u = 1 - t;
+        l.push([0, 1].map((k) => u * u * u * s[k] + 3 * u * u * t * q[0][k] + 3 * u * t * t * q[1][k] + t * t * t * q[2][k]));
+      }
+    }
+  }
+  return out;
+}
 export function annSvg(a, hidden) {
+  if (a.type === 'shape') {
+    return `<path data-id="${a.id}" d="${shapePath(a)}" fill="none" stroke="${esc(a.color)}" stroke-width="${a.width}" stroke-opacity="${a.opacity ?? 1}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }
   if (a.type === 'ink') {
     return `<path data-id="${a.id}" d="${inkPath(a.pts)}" fill="none" stroke="${esc(a.color)}" stroke-width="${a.width}" stroke-opacity="${a.opacity ?? 1}" stroke-linecap="round" stroke-linejoin="round"/>`;
   }
@@ -226,10 +275,18 @@ export async function exportPdf(items, onProgress) {
     page.setRotation(degrees((base.rotate + it.rot) % 360));
     const conv = (x, y) => base.vp.convertToPdfPoint(x, y);
     for (const a of it.ann) {
-      if (a.type === 'ink' && a.pts.length) {
-        const pts = a.pts.map(([x, y]) => conv(x, y));
-        if (pts.length === 1) pts.push(pts[0]);
-        const path = pts.map(([x, y], k) => `${k ? 'L' : 'M'}${x.toFixed(2)} ${(-y).toFixed(2)}`).join('');
+      if (a.type === 'shape' || (a.type === 'ink' && a.pts.length)) {
+        let path;
+        if (a.type === 'shape') {
+          path = shapePath(a, (x, y) => {
+            const [px, py] = conv(x, y);
+            return [px, -py];
+          });
+        } else {
+          const pts = a.pts.map(([x, y]) => conv(x, y));
+          if (pts.length === 1) pts.push(pts[0]);
+          path = pts.map(([x, y], k) => `${k ? 'L' : 'M'}${x.toFixed(2)} ${(-y).toFixed(2)}`).join('');
+        }
         page.pushOperators(pushGraphicsState(), setLineJoin(LineJoinStyle.Round));
         page.drawSvgPath(path, { x: 0, y: 0, borderColor: hexToRgb(a.color), borderWidth: a.width, borderOpacity: a.opacity ?? 1, borderLineCap: LineCapStyle.Round });
         page.pushOperators(popGraphicsState());
